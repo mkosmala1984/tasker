@@ -167,6 +167,60 @@ describe("TodayViewShell layout", () => {
     expect(within(columns[1]).getAllByRole("article")[0]).toHaveTextContent("Beta praca");
   });
 
+  it("stacks whole category columns within the scroll area and repacks them when their heights change", () => {
+    const categories = ["Dom", "Praca", "Zakupy", "Projekty", "Inne"].map((name) => ({ id: name, name, color: "#40c057" }));
+    const heights = new Map(categories.map(({ name }) => [`Kategoria: ${name}`, name === "Projekty" ? 400 : 100]));
+    const originalGetComputedStyle = window.getComputedStyle;
+    const rectangle = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 0, heights.get(this.getAttribute("aria-label") ?? "") ?? 0);
+    });
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(340);
+    const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+      const style = originalGetComputedStyle(element);
+      if (element.classList.contains("today-active-columns")) {
+        style.columnGap = "16px";
+        style.rowGap = "16px";
+        style.paddingBottom = "8px";
+      }
+      return style;
+    });
+    let updateLayout: (() => void) | undefined;
+    const OriginalResizeObserver = window.ResizeObserver;
+    window.ResizeObserver = class extends OriginalResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {
+        super(callback);
+      }
+
+      override observe(element: Element) {
+        if (element.classList.contains("today-scroll-area")) {
+          updateLayout = () => this.callback([], this);
+        }
+      }
+    };
+
+    try {
+      renderView({ categories, activeTasks: categories.map(({ id, name }) => todayTask({ id, title: name, categoryId: id, categoryName: name })) });
+      const positions = () => screen.getAllByRole("region", { name: /Kategoria:/ }).map((column) => [column.style.gridColumnStart, column.style.marginTop]);
+
+      expect(positions()).toEqual([["1", "0px"], ["1", "116px"], ["1", "232px"], ["2", "0px"], ["3", "0px"]]);
+
+      heights.set("Kategoria: Praca", 101);
+      updateLayout?.();
+      expect(positions()).toEqual([["1", "0px"], ["1", "116px"], ["2", "0px"], ["3", "0px"], ["4", "0px"]]);
+
+      height.mockReturnValue(650);
+      updateLayout?.();
+      expect(positions()).toEqual([["1", "0px"], ["1", "116px"], ["1", "233px"], ["2", "0px"], ["2", "416px"]]);
+    } finally {
+      rectangle.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+      styles.mockRestore();
+      window.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
   it("switches to the flat list and remembers that choice", async () => {
     renderView();
     const user = userEvent.setup();

@@ -1,4 +1,5 @@
 import { ActionIcon, Badge, Group, Paper, Stack, Title } from "@mantine/core";
+import { useLayoutEffect, useRef } from "react";
 import type { Category, TodayTask } from "../../domain/types";
 import { TodayTaskRow } from "./TodayTaskRow";
 
@@ -27,6 +28,7 @@ export function TodayActiveColumns({
   onEdit,
   onDeactivate
 }: Props) {
+  const boardRef = useRef<HTMLDivElement>(null);
   const categoryOrder = new Map(categories.map((category, index) => [category.id, index]));
   const groupedTasks = [...activeTasks.reduce((groups, item) => {
     const group = groups.get(item.category.id);
@@ -42,8 +44,50 @@ export function TodayActiveColumns({
       (categoryOrder.get(right.category.id) ?? Number.MAX_SAFE_INTEGER)
   );
 
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    const scrollArea = board?.closest(".today-scroll-area");
+    if (!board || !scrollArea) return;
+
+    const columns = Array.from(board.querySelectorAll<HTMLElement>(":scope > .today-category-column"));
+
+    function updateLayout(board: HTMLDivElement, scrollArea: Element) {
+      const style = getComputedStyle(board);
+      const columnGap = parseFloat(style.columnGap) || 0;
+      const rowGap = parseFloat(style.rowGap) || 0;
+      const bottomPadding = parseFloat(style.paddingBottom) || 0;
+      const availableHeight = scrollArea.clientHeight - bottomPadding;
+      const columnWidth = (scrollArea.clientWidth - (columns.length - 1) * columnGap) / columns.length;
+
+      // Keep widths independent of packing so moving a category cannot change its measured height.
+      board.style.gridAutoColumns = `max(360px, ${Math.max(0, columnWidth)}px)`;
+      const heights = columns.map((column) => column.getBoundingClientRect().height);
+      let track = 1;
+      let usedHeight = 0;
+
+      columns.forEach((column, index) => {
+        const height = heights[index];
+        let top = usedHeight > 0 ? usedHeight + rowGap : 0;
+        if (top > 0 && top + height > availableHeight) {
+          track += 1;
+          top = 0;
+        }
+
+        column.style.gridColumnStart = String(track);
+        column.style.marginTop = `${top}px`;
+        usedHeight = top + height;
+      });
+    }
+
+    updateLayout(board, scrollArea);
+    const observer = new ResizeObserver(() => updateLayout(board, scrollArea));
+    observer.observe(scrollArea);
+    columns.forEach((column) => observer.observe(column, { box: "border-box" }));
+    return () => observer.disconnect();
+  });
+
   return (
-    <div className="today-active-columns" aria-label="Aktywne zadania według kategorii">
+    <div ref={boardRef} className="today-active-columns" aria-label="Aktywne zadania według kategorii">
       {groupedTasks.map(({ category, tasks }, index) => (
         <Paper className="today-category-column" component="section" aria-label={`Kategoria: ${category.name}`} key={category.id} withBorder radius="md" p="md">
           <Group className="today-category-column-header" justify="space-between" align="center" gap="sm">
